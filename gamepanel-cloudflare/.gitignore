@@ -1,0 +1,8 @@
+node_modules/
+dist/
+oracle-agent/node_modules/
+.wrangler/
+.dev.vars
+.env
+oracle-agent/.env
+*.log
