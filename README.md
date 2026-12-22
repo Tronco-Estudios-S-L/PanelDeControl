@@ -1,3 +1,3 @@
 # PanelDeControl
 
-hola
+hola mundo
