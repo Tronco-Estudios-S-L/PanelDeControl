@@ -1,3 +1,3 @@
 # PanelDeControl
 
-hola mundo
+hola mundo, esto es un panel de control
