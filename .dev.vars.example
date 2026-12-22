@@ -1,0 +1,6 @@
+# Copia este archivo como .dev.vars SOLO para probar en local con: npx wrangler dev
+PANEL_PASSWORD=test
+AGENT_TOKEN=secret-local-token
+SESSION_SECRET=secret-local-session
+SERVER_ID=mc-survival
+ALLOW_DEMO=true
