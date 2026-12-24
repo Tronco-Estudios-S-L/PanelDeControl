@@ -261,6 +261,27 @@ export class GamePanelHub {
       return jsonResponse({ ok: true, action }, 200, corsHeaders(this.env));
     }
 
+    if (/\/files$/.test(pathname) && request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      const reply = (data, status = 200) => jsonResponse(data, status, corsHeaders(this.env));
+      if (!body || !['list', 'read', 'write'].includes(body.action)) return reply({ error: 'Peticion invalida.' }, 400);
+      if (String(body.content || '').length > 400000) return reply({ error: 'Archivo demasiado grande.' }, 413);
+      const id = crypto.randomUUID();
+      this.pending ||= new Map();
+      const result = new Promise((resolve) => {
+        this.pending.set(id, resolve);
+        setTimeout(() => resolve({ error: 'El agente no responde. Actualiza agent.js y reinicialo.' }), 8000);
+      });
+      const { action, path, content } = body;
+      if (!this.sendToAgent({ type: 'files', id, action, path, content })) {
+        this.pending.delete(id);
+        return reply({ error: 'El agente no esta conectado.' }, 503);
+      }
+      const data = await result;
+      this.pending.delete(id);
+      return reply(data, data.error ? 400 : 200);
+    }
+
     if (pathname === '/ws') {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
@@ -328,6 +349,10 @@ export class GamePanelHub {
     const isAgent = tags.includes('agent');
 
     if (isAgent) {
+      if (msg.type === 'files:result') {
+        this.pending?.get(msg.id)?.(msg);
+        return;
+      }
       if (msg.type === 'hello') {
         const defaultId = this.env.SERVER_ID || 'mc-survival';
         this.agentInfo = {
@@ -470,7 +495,7 @@ export default {
       }
       if (
         pathname === '/api/servers' ||
-        /^\/api\/servers\/[^/]+\/(status|power)$/.test(pathname)
+        /^\/api\/servers\/[^/]+\/(status|power|files)$/.test(pathname)
       ) {
         return getHubStub(env).fetch(request);
       }

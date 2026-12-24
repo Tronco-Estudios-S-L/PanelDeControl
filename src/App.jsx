@@ -1,3 +1,4 @@
+import Files from './Files.jsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Server, Terminal, FolderOpen, Settings, HardDrive,
@@ -22,11 +23,7 @@ const NAV_ITEMS = [
 ];
 
 const PLACEHOLDER_MODULES = {
-  files: {
-    title: 'Gestor de archivos',
-    desc: 'Explora carpetas, edita server.properties, plugins y configs con validacion contra path traversal.',
-    hint: 'Mensajes sugeridos en oracle-agent: files:list, files:read y files:write restringidos a SERVER_DIR.',
-  },
+
   backups: {
     title: 'Backups automaticos',
     desc: 'Instantaneas comprimidas en .tar.zst con opcion de subida a OCI Object Storage o Cloudflare R2.',
@@ -711,6 +708,8 @@ JAVA_MEM_MIN=1G
             </p>
           </section>
         )}
+
+        {activeTab === 'files' && <Files token={token} onExpired={handleLogout} />}
 
         {PLACEHOLDER_MODULES[activeTab] && (
           <section className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 max-w-2xl space-y-3">

@@ -43,6 +43,10 @@ const SERVER_DIR = path.resolve(process.env.SERVER_DIR || '.');
 const JAR_FILE = process.env.JAR_FILE || 'server.jar';
 const JAVA_MEM_MAX = process.env.JAVA_MEM_MAX || '4G';
 const JAVA_MEM_MIN = process.env.JAVA_MEM_MIN || '1G';
+// Forge/NeoForge modernos no usan "-jar server.jar": ruta a win_args.txt o unix_args.txt
+const ARGS_FILE = process.env.ARGS_FILE || '';
+// Ruta al ejecutable de Java, por si hay varias versiones instaladas
+const JAVA_BIN = process.env.JAVA_BIN || 'java';
 const CONTAINER_NAME = process.env.CONTAINER_NAME || SERVER_ID;
 
 if (!process.env.PANEL_URL || !AGENT_TOKEN) {
@@ -114,6 +118,40 @@ function send(payload) {
   }
 }
 
+// --- Gestor de archivos: solo dentro de SERVER_DIR ---
+const READABLE = ['.txt', '.properties', '.json', '.json5', '.toml', '.cfg', '.conf', '.yml', '.yaml', '.snbt', '.js', '.mcmeta', '.md', '.log', '.sh', '.bat'];
+const READ_ONLY = ['.log', '.sh', '.bat'];
+const MAX_BYTES = 400000;
+
+function handleFiles({ id, action, path: rel = '', content }) {
+  const reply = (data) => send({ type: 'files:result', id, ...data });
+  try {
+    const root = fs.realpathSync(SERVER_DIR);
+    const target = fs.realpathSync(path.resolve(root, String(rel)));
+    const inside = path.relative(root, target);
+    if (inside === '..' || inside.startsWith('..' + path.sep) || path.isAbsolute(inside)) throw new Error('Ruta no permitida.');
+    if (action === 'list') {
+      const entries = fs.readdirSync(target, { withFileTypes: true })
+        .map((e) => ({ name: e.name, dir: e.isDirectory() }))
+        .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name))
+        .slice(0, 1000);
+      return reply({ entries });
+    }
+    const ext = path.extname(target).toLowerCase();
+    if (!READABLE.includes(ext)) throw new Error('Solo se pueden abrir archivos de texto.');
+    if (fs.statSync(target).size > MAX_BYTES) throw new Error('Archivo demasiado grande (maximo 400 KB).');
+    const readOnly = READ_ONLY.includes(ext) || path.basename(target).toLowerCase() === 'user_jvm_args.txt' || inside.toLowerCase().startsWith('libraries');
+    if (action === 'read') return reply({ content: fs.readFileSync(target, 'utf8'), readOnly });
+    if (action !== 'write' || readOnly || typeof content !== 'string') throw new Error('Este archivo es de solo lectura.');
+    if (Buffer.byteLength(content) > MAX_BYTES) throw new Error('Contenido demasiado grande.');
+    fs.copyFileSync(target, target + '.bak');
+    fs.writeFileSync(target, content, 'utf8');
+    return reply({ ok: true });
+  } catch (err) {
+    return reply({ error: err.code === 'ENOENT' ? 'No existe.' : err.message });
+  }
+}
+
 function logConsole(text) {
   process.stdout.write(text);
   send({ type: 'console', data: text });
@@ -128,7 +166,7 @@ function startJavaServer() {
     logConsole('[Agente] El servidor ya esta en ejecucion.\n');
     return;
   }
-  const jarPath = path.join(SERVER_DIR, JAR_FILE);
+  const jarPath = path.resolve(SERVER_DIR, ARGS_FILE || JAR_FILE);
   if (!fs.existsSync(jarPath)) {
     logConsole(`[Agente] Error: no existe ${jarPath}\n`);
     sendStatus(false, 'offline');
@@ -136,7 +174,14 @@ function startJavaServer() {
   }
 
   logConsole(`[Agente] Iniciando Java en ${SERVER_DIR}...\n`);
-  mcProcess = spawn('java', [`-Xmx${JAVA_MEM_MAX}`, `-Xms${JAVA_MEM_MIN}`, '-jar', JAR_FILE, 'nogui'], {
+  const memArgs = [`-Xmx${JAVA_MEM_MAX}`, `-Xms${JAVA_MEM_MIN}`];
+  const jvmArgsFile = fs.existsSync(path.join(SERVER_DIR, 'user_jvm_args.txt')) ? ['@user_jvm_args.txt'] : [];
+  // La memoria va despues de user_jvm_args.txt para que mande la del .env
+  const javaArgs = ARGS_FILE
+    ? [...jvmArgsFile, ...memArgs, `@${ARGS_FILE}`, 'nogui']
+    : [...memArgs, '-jar', JAR_FILE, 'nogui'];
+
+  mcProcess = spawn(JAVA_BIN, javaArgs, {
     cwd: SERVER_DIR,
   });
   sendStatus(true, 'online');
@@ -383,6 +428,7 @@ function connectPanel() {
     try {
       const msg = JSON.parse(text);
       if (msg.type === 'pong') return;
+      if (msg.type === 'files') return handleFiles(msg);
       if (msg.type === 'power') {
         if (MODE === 'docker') handleDockerPower(msg.action);
         else handleJavaPower(msg.action);
