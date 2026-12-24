@@ -188,6 +188,23 @@ export class GamePanelHub {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    // Solo lo llama el propio Worker: no hay ruta publica hacia /login-guard
+    if (pathname === '/login-guard') {
+      const key = `login:${url.searchParams.get('ip')}`;
+      if (url.searchParams.get('op') === 'reset') {
+        await this.ctx.storage.delete(key);
+        return jsonResponse({});
+      }
+      const MAX = 5;
+      const BLOCK_MS = 10 * 60 * 1000;
+      const now = Date.now();
+      let data = await this.ctx.storage.get(key);
+      if (!data || now - data.last >= BLOCK_MS) data = { count: 0, last: now };
+      if (data.count >= MAX) return jsonResponse({ wait: Math.ceil((data.last + BLOCK_MS - now) / 1000) });
+      await this.ctx.storage.put(key, { count: data.count + 1, last: now });
+      return jsonResponse({});
+    }
+
     if (pathname === '/healthz') {
       return jsonResponse(
         {
@@ -477,10 +494,18 @@ export default {
       } catch {
         return jsonResponse({ error: 'JSON invalido.' }, 400, extraCors);
       }
+      // Limite de intentos por IP, contado antes de comprobar la contrasena
+      const ip = request.headers.get('CF-Connecting-IP') || 'local';
+      const guard = (op) => getHubStub(env).fetch(`https://hub/login-guard?op=${op}&ip=${encodeURIComponent(ip)}`);
+      const attempt = await (await guard('attempt')).json();
+      if (attempt.wait) {
+        return jsonResponse({ error: `Demasiados intentos. Espera ${Math.ceil(attempt.wait / 60)} min.` }, 429, extraCors);
+      }
       const password = String(body?.password || '');
       if (!(await safeEqual(password, env.PANEL_PASSWORD))) {
         return jsonResponse({ error: 'Contrasena incorrecta.' }, 401, extraCors);
       }
+      await guard('reset');
       const secret = await getSessionSecret(env);
       const token = await signSessionToken(secret);
       return jsonResponse({ token }, 200, extraCors);
